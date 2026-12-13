@@ -1,0 +1,847 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#05060a">
+<title>NEON AIR HOCKEY</title>
+<meta name="claude:search" content="Neon air hockey game with a vertical black table and glowing blue and red edges. Drag your blue mallet to hit the puck and be first to score 7 goals against the computer. Ukrainian interface, built for Telegram Mini Apps. Similar to classic arcade air hockey.">
+
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root { --blue:#2d8cff; --red:#ff2d55; --bg:#05060a; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body {
+    margin:0; height:100%; background:var(--bg); color:#fff;
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    overflow:hidden; overscroll-behavior:none; touch-action:none;
+    -webkit-user-select:none; user-select:none;
+  }
+  #wrap { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; }
+  canvas { display:block; touch-action:none; }
+  .hidden { display:none !important; }
+
+  .screen {
+    position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:14px; padding:24px;
+    background:
+      radial-gradient(ellipse at 50% 0%, rgba(255,45,85,.22), transparent 55%),
+      radial-gradient(ellipse at 50% 100%, rgba(45,140,255,.25), transparent 55%),
+      var(--bg);
+  }
+  #over { background:rgba(5,6,10,.84); z-index:5; }
+
+  h1 {
+    margin:0 0 18px; text-align:center; font-size:clamp(34px,11vw,54px); line-height:1.02;
+    font-weight:900; letter-spacing:.02em;
+  }
+  h1 .b { display:block; color:#cfe3ff; text-shadow:0 0 8px var(--blue), 0 0 22px var(--blue), 0 0 44px var(--blue); }
+  h1 .r { display:block; color:#ffd3dc; text-shadow:0 0 8px var(--red), 0 0 22px var(--red), 0 0 44px var(--red); }
+  .title { margin:0 0 6px; font-size:26px; font-weight:800; text-align:center; text-shadow:0 0 14px rgba(45,140,255,.7); }
+
+  .item { width:min(330px,100%); display:flex; flex-direction:column; gap:8px; align-items:stretch; }
+  .btn {
+    width:100%; padding:16px 18px; border-radius:14px; border:2px solid var(--blue);
+    background:rgba(45,140,255,.08); color:#fff; font:700 18px system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    box-shadow:0 0 14px rgba(45,140,255,.5), inset 0 0 12px rgba(45,140,255,.25);
+    cursor:pointer;
+  }
+  .btn:active:not(:disabled) { background:rgba(45,140,255,.25); }
+  .btn.red { border-color:var(--red); background:rgba(255,45,85,.08); box-shadow:0 0 14px rgba(255,45,85,.5), inset 0 0 12px rgba(255,45,85,.25); }
+  .btn.red:active:not(:disabled) { background:rgba(255,45,85,.25); }
+  .btn.ghost { border-color:#4a5066; background:rgba(255,255,255,.04); box-shadow:none; font-weight:600; }
+  .btn:disabled { opacity:.5; box-shadow:none; border-color:#4a5066; background:rgba(255,255,255,.03); cursor:default; }
+  .btn:focus-visible, input:focus-visible { outline:3px solid #fff; outline-offset:3px; }
+  .note { font-size:13px; opacity:.75; text-align:center; }
+
+  input#codeInput {
+    width:100%; padding:14px; border-radius:14px; border:2px solid #4a5066; background:rgba(255,255,255,.05);
+    color:#fff; font:800 26px system-ui,sans-serif; letter-spacing:.35em; text-align:center; text-transform:uppercase;
+    -webkit-user-select:text; user-select:text; touch-action:manipulation;
+  }
+  input#codeInput::placeholder { color:#5d6479; letter-spacing:.2em; }
+
+  .spinner {
+    width:46px; height:46px; border-radius:50%; border:4px solid rgba(255,255,255,.15);
+    border-top-color:var(--blue); animation:spin 1s linear infinite;
+  }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  @media (prefers-reduced-motion:reduce) { .spinner { animation-duration:3s; } }
+
+  #roomCode { font-size:46px; font-weight:900; letter-spacing:.2em; text-align:center; color:#cfe3ff; text-shadow:0 0 14px var(--blue); -webkit-user-select:text; user-select:text; }
+  #roomLink { word-break:break-all; font-size:12px; opacity:.6; -webkit-user-select:text; user-select:text; }
+
+  #result { margin:0; font-size:clamp(30px,9vw,44px); font-weight:900; text-align:center; }
+  #result.win  { color:#cfe3ff; text-shadow:0 0 10px var(--blue), 0 0 30px var(--blue); }
+  #result.lose { color:#ffd3dc; text-shadow:0 0 10px var(--red), 0 0 30px var(--red); }
+  #finalScore { font-size:56px; font-weight:900; margin:0 0 6px; letter-spacing:.04em; }
+  #finalScore .b { color:var(--blue); text-shadow:0 0 14px var(--blue); }
+  #finalScore .r { color:var(--red); text-shadow:0 0 14px var(--red); }
+  #overNote { min-height:18px; margin-bottom:6px; }
+
+  #btnMenu {
+    position:fixed; top:calc(env(safe-area-inset-top,0px) + 8px); left:8px; z-index:3;
+    padding:7px 12px; border-radius:10px; border:1px solid rgba(255,255,255,.3);
+    background:rgba(5,6,10,.6); color:#fff; font:600 13px system-ui,sans-serif; cursor:pointer;
+  }
+  #toast {
+    position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom,0px) + 28px); transform:translateX(-50%);
+    max-width:90vw; padding:12px 18px; border-radius:12px; background:rgba(30,34,50,.96);
+    border:1px solid rgba(255,255,255,.25); font-size:14px; text-align:center; z-index:30;
+  }
+</style>
+</head>
+<body>
+
+<div id="wrap"><canvas id="game" class="hidden"></canvas></div>
+<button id="btnMenu" class="hidden" type="button">✕ Меню</button>
+<div id="toast" class="hidden" role="status"></div>
+
+<div id="menu" class="screen">
+  <h1><span class="b">NEON</span><span class="r">AIR HOCKEY</span></h1>
+  <div class="item"><button id="btnAI" class="btn" type="button">Грати з комп’ютером</button></div>
+  <div class="item"><button id="btnFriend" class="btn red" type="button">Запросити друга</button></div>
+  <div class="item"><button id="btnOnline" class="btn red" type="button">Грати онлайн</button></div>
+  <div id="onlineNote" class="item note">Онлайн стане доступним після підключення сервера.</div>
+</div>
+
+<div id="friend" class="screen hidden">
+  <h2 class="title">Запросити друга</h2>
+  <div class="item"><button id="btnCreate" class="btn" type="button">Створити кімнату</button></div>
+  <div class="item note">або введи код від друга</div>
+  <div class="item"><input id="codeInput" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="КОД"></div>
+  <div class="item"><button id="btnJoin" class="btn red" type="button">Приєднатися</button></div>
+  <div class="item"><button id="btnFriendBack" class="btn ghost" type="button">Назад</button></div>
+</div>
+
+<div id="wait" class="screen hidden">
+  <div class="spinner" id="spinner"></div>
+  <h2 id="waitTitle" class="title"></h2>
+  <div id="roomBox" class="item hidden">
+    <div class="note">Код кімнати</div>
+    <div id="roomCode"></div>
+    <div id="roomLink"></div>
+    <button id="btnShare" class="btn" type="button">Поділитися посиланням</button>
+    <button id="btnCopy" class="btn red" type="button">Копіювати код</button>
+  </div>
+  <div class="item"><button id="btnWaitCancel" class="btn ghost" type="button">Скасувати</button></div>
+</div>
+
+<div id="over" class="screen hidden">
+  <h2 id="result"></h2>
+  <div id="finalScore"></div>
+  <div id="overNote" class="note"></div>
+  <div class="item" id="againItem"><button id="btnAgain" class="btn" type="button">Зіграти ще</button></div>
+  <div class="item"><button id="btnToMenu" class="btn red" type="button">До меню</button></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* =====================================================================
+   *  НАЛАШТУВАННЯ ОНЛАЙНУ
+   *  SERVER_URL — адреса WebSocket-сервера (обов’язково wss://, бо сторінка по https).
+   *  TG_APP_LINK — посилання на твій Mini App, напр. https://t.me/MyBot/play
+   *                (потрібне, щоб запрошення відкривалось одразу в Telegram).
+   * ===================================================================== */
+  var SERVER_URL = '';
+  var TG_APP_LINK = '';
+
+  /* ---------- Telegram ---------- */
+  var tg = null;
+  try {
+    tg = window.Telegram && window.Telegram.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
+      if (tg.setHeaderColor) tg.setHeaderColor('#05060a');
+      if (tg.setBackgroundColor) tg.setBackgroundColor('#05060a');
+      if (tg.onEvent) tg.onEvent('viewportChanged', function () { resize(); });
+    }
+  } catch (e) {}
+
+  /* ---------- Константи ---------- */
+  var W = 400, H = 720, WIN = 7, STEP = 1 / 240;
+  var F = { x0: 16, x1: 384, y0: 36, y1: 684 };
+  F.cx = (F.x0 + F.x1) / 2; F.cy = (F.y0 + F.y1) / 2;
+  var GW = 140, HW = GW / 2, POCKET = 28;
+  var PR = 16, MR = 30;
+  var REST_WALL = 0.92, REST_MALLET = 0.88, MAX_PUCK = 1300, PLAYER_SPEED = 2600;
+  var BLUE = '#2d8cff', RED = '#ff2d55';
+  var BP = { x0: F.x0 + MR, x1: F.x1 - MR, y0: F.cy + MR, y1: F.y1 - MR };
+  var BA = { x0: F.x0 + MR, x1: F.x1 - MR, y0: F.y0 + MR, y1: F.cy - MR };
+  var RDELAY = 90;               // затримка інтерполяції онлайну, мс
+
+  /* ---------- DOM ---------- */
+  var $ = function (id) { return document.getElementById(id); };
+  var canvas = $('game'), ctx = canvas.getContext('2d');
+  var btnMenu = $('btnMenu');
+  function show(el, v) { el.classList.toggle('hidden', !v); }
+  function showScreen(name) {
+    ['menu', 'friend', 'wait', 'over'].forEach(function (id) { show($(id), id === name); });
+  }
+  function showGame(v) { show(canvas, v); show(btnMenu, v); }
+  var toastT;
+  function toast(t) {
+    var el = $('toast'); el.textContent = t; show(el, true);
+    clearTimeout(toastT); toastT = setTimeout(function () { show(el, false); }, 3000);
+  }
+
+  /* ---------- Стан гри ---------- */
+  var state = 'menu';            // menu | ready | serve | play | goal | over
+  var online = false;
+  var oppName = 'Комп’ютер';
+  var timer = 0;
+  var score = [0, 0];            // [я, суперник]
+  var serveDir = 1;
+  var lastScorer = 0;
+  var puck = { x: F.cx, y: F.cy, vx: 0, vy: 0 };
+  var me = { x: F.cx, y: F.y1 - 100, vx: 0, vy: 0, tx: F.cx, ty: F.y1 - 100 };
+  var ai = { x: F.cx, y: F.y0 + 100, vx: 0, vy: 0 };
+  var aiTx = ai.x, aiTy = ai.y, aiSpeed = 700, aiTimer = 0;
+  var hist = [];
+  var drag = null;
+
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+  /* ---------- Масштабування ---------- */
+  var scale = 1, bg = document.createElement('canvas');
+  function resize() {
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var s = Math.min(vw / W, vh / H);
+    var dpr = Math.min(window.devicePixelRatio || 1, 3);
+    canvas.style.width = Math.floor(W * s) + 'px';
+    canvas.style.height = Math.floor(H * s) + 'px';
+    canvas.width = Math.round(W * s * dpr);
+    canvas.height = Math.round(H * s * dpr);
+    scale = canvas.width / W;
+    buildBackground();
+  }
+  window.addEventListener('resize', resize);
+
+  /* ---------- Статичний стіл ---------- */
+  function glowLine(c, color, width, blur) {
+    c.strokeStyle = color; c.lineWidth = width; c.shadowColor = color; c.shadowBlur = blur;
+    c.lineJoin = 'round'; c.lineCap = 'round';
+  }
+  function buildBackground() {
+    bg.width = canvas.width; bg.height = canvas.height;
+    var c = bg.getContext('2d');
+    c.setTransform(scale, 0, 0, scale, 0, 0);
+    c.fillStyle = '#04050a'; c.fillRect(0, 0, W, H);
+
+    var g = c.createLinearGradient(0, F.y0, 0, F.y1);
+    g.addColorStop(0, '#12060c'); g.addColorStop(0.5, '#06070d'); g.addColorStop(1, '#060d1a');
+    c.fillStyle = g; c.fillRect(F.x0, F.y0, F.x1 - F.x0, F.y1 - F.y0);
+
+    c.fillStyle = 'rgba(255,45,85,.16)'; c.fillRect(F.cx - HW, F.y0 - POCKET, GW, POCKET);
+    c.fillStyle = 'rgba(45,140,255,.16)'; c.fillRect(F.cx - HW, F.y1, GW, POCKET);
+
+    c.save();
+    c.shadowBlur = 0;
+    c.strokeStyle = 'rgba(255,255,255,.35)'; c.lineWidth = 2; c.setLineDash([10, 8]);
+    c.beginPath(); c.moveTo(F.x0, F.cy); c.lineTo(F.x1, F.cy); c.stroke();
+    c.setLineDash([]);
+    c.beginPath(); c.arc(F.cx, F.cy, 56, 0, Math.PI * 2); c.stroke();
+    c.fillStyle = 'rgba(255,255,255,.45)';
+    c.beginPath(); c.arc(F.cx, F.cy, 4, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = 'rgba(255,45,85,.4)';
+    c.beginPath(); c.arc(F.cx, F.y0, 84, 0, Math.PI); c.stroke();
+    c.strokeStyle = 'rgba(45,140,255,.4)';
+    c.beginPath(); c.arc(F.cx, F.y1, 84, Math.PI, Math.PI * 2); c.stroke();
+    c.restore();
+
+    c.save();
+    glowLine(c, RED, 3.5, 16);
+    c.beginPath();
+    c.moveTo(F.x0, F.cy); c.lineTo(F.x0, F.y0); c.lineTo(F.cx - HW, F.y0);
+    c.moveTo(F.cx + HW, F.y0); c.lineTo(F.x1, F.y0); c.lineTo(F.x1, F.cy);
+    c.stroke();
+    glowLine(c, '#ff6b88', 3.5, 20);
+    c.beginPath();
+    c.moveTo(F.cx - HW, F.y0); c.lineTo(F.cx - HW, F.y0 - POCKET); c.lineTo(F.cx + HW, F.y0 - POCKET); c.lineTo(F.cx + HW, F.y0);
+    c.stroke();
+    glowLine(c, BLUE, 3.5, 16);
+    c.beginPath();
+    c.moveTo(F.x0, F.cy); c.lineTo(F.x0, F.y1); c.lineTo(F.cx - HW, F.y1);
+    c.moveTo(F.cx + HW, F.y1); c.lineTo(F.x1, F.y1); c.lineTo(F.x1, F.cy);
+    c.stroke();
+    glowLine(c, '#6fb0ff', 3.5, 20);
+    c.beginPath();
+    c.moveTo(F.cx - HW, F.y1); c.lineTo(F.cx - HW, F.y1 + POCKET); c.lineTo(F.cx + HW, F.y1 + POCKET); c.lineTo(F.cx + HW, F.y1);
+    c.stroke();
+    c.restore();
+  }
+
+  /* ---------- Раунди (гра проти комп’ютера) ---------- */
+  function resetRound(next, t) {
+    me.x = F.cx; me.y = F.y1 - 100; me.tx = me.x; me.ty = me.y; me.vx = me.vy = 0;
+    ai.x = F.cx; ai.y = F.y0 + 100; ai.vx = ai.vy = 0;
+    aiTx = ai.x; aiTy = ai.y; aiTimer = 0;
+    puck.x = F.cx; puck.y = F.cy; puck.vx = 0; puck.vy = 0;
+    hist.length = 0;
+    drag = null;
+    state = next; timer = t;
+  }
+  function launch() {
+    puck.vx = (Math.random() - 0.5) * 80;
+    puck.vy = serveDir * 220;
+    state = 'play';
+  }
+  function startMatch() {
+    online = false; oppName = 'Комп’ютер';
+    score[0] = 0; score[1] = 0;
+    serveDir = Math.random() < 0.5 ? 1 : -1;
+    showScreen(null); showGame(true);
+    resetRound('ready', 1.5);
+  }
+  function scoreGoal(by) {
+    score[by]++;
+    lastScorer = by;
+    serveDir = by === 0 ? -1 : 1;
+    puck.vx = puck.vy = 0;
+    state = 'goal'; timer = 1.4;
+  }
+  function showOverUI(win) {
+    var r = $('result');
+    r.textContent = win ? 'ПЕРЕМОГА!' : 'ПОРАЗКА';
+    r.className = win ? 'win' : 'lose';
+    $('finalScore').innerHTML = '<span class="b">' + score[0] + '</span> : <span class="r">' + score[1] + '</span>';
+    updateOverNote();
+    showScreen('over');
+  }
+  function finish() {
+    state = 'over';
+    showOverUI(score[0] > score[1]);
+  }
+
+  /* =====================================================================
+   *  ОНЛАЙН
+   * ===================================================================== */
+  var ws = null, helloCb = null, helloDone = false, netState = 'none'; // none | connecting | queue | room | match
+  var connTok = 0, waitBack = 'menu', reconnecting = false, oppOffline = false, oppLeft = false, oppRematch = false;
+  var buf = [], sx = null, sy = null;
+
+  function getSid() {
+    var s = null;
+    try { s = sessionStorage.getItem('nah_sid'); } catch (e) {}
+    if (!s) {
+      var a = new Uint8Array(12);
+      (window.crypto || window.msCrypto).getRandomValues(a);
+      s = Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+      try { sessionStorage.setItem('nah_sid', s); } catch (e) {}
+    }
+    return s;
+  }
+  var SID = getSid();
+
+  function serverUrl() {
+    return /^wss:\/\//.test(SERVER_URL) ? SERVER_URL : '';
+  }
+  function send(o) {
+    if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify(o)); return true; } catch (e) {} }
+    return false;
+  }
+  function closeSocket() {
+    var s = ws; ws = null; helloDone = false;
+    if (s) { try { s.close(); } catch (e) {} }
+  }
+  function connect(cb, timeoutMs) {
+    closeSocket();
+    var url = serverUrl(), s;
+    if (!url) { cb(false, null, 'config'); return; }
+    try { s = new WebSocket(url); } catch (e) { cb(false, null, 'fail'); return; }
+    ws = s;
+    var to = setTimeout(function () {
+      if (helloCb) { var f = helloCb; helloCb = null; if (ws === s) closeSocket(); f(false, null, 'timeout'); }
+    }, timeoutMs || 8000);
+    helloCb = function (ok, m, why) { clearTimeout(to); cb(ok, m, why); };
+    s.onopen = function () { s.send(JSON.stringify({ t: 'hello', sid: SID })); };
+    s.onmessage = function (ev) {
+      var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (ws === s) onMsg(m);
+    };
+    s.onclose = function () {
+      if (ws !== s) return;
+      ws = null; helloDone = false;
+      if (helloCb) { var f = helloCb; helloCb = null; f(false, null, 'closed'); }
+      else onClose();
+    };
+    s.onerror = function () {};
+  }
+
+  function setWait(title, code) {
+    $('waitTitle').textContent = title;
+    show($('roomBox'), !!code);
+    show($('spinner'), true);
+    if (code) {
+      $('roomCode').textContent = code;
+      $('roomLink').textContent = inviteLink(code);
+    }
+  }
+  function goOnline(title, firstMsg, backTo) {
+    if (!serverUrl()) { toast('Онлайн не налаштовано: вкажи SERVER_URL у index.html'); return; }
+    var tok = ++connTok;
+    waitBack = backTo; netState = 'connecting';
+    setWait(title, null); showScreen('wait');
+    connect(function (ok) {
+      if (tok !== connTok) return;
+      if (!ok) { netState = 'none'; closeSocket(); toast('Не вдалося підключитися до сервера'); showScreen(backTo); return; }
+      netState = firstMsg.t === 'queue' ? 'queue' : 'room';
+      helloDone = true;
+      send(firstMsg);
+    });
+  }
+  function cancelWait() {
+    connTok++;
+    closeSocket(); netState = 'none';
+    showScreen(waitBack || 'menu');
+  }
+
+  function onMsg(m) {
+    switch (m.t) {
+      case 'hello_ok':
+        if (helloCb) { var f = helloCb; helloCb = null; f(true, m); }
+        break;
+      case 'room':
+        netState = 'room';
+        setWait('Очікуємо друга…', m.code);
+        break;
+      case 'match':
+        startOnline(!!m.resume);
+        break;
+      case 's':
+        if (online) { buf.push({ t: performance.now(), m: m }); if (buf.length > 80) buf.shift(); }
+        break;
+      case 'opp_status':
+        oppOffline = !m.on;
+        break;
+      case 'opp_left':
+        oppLeft = true; updateOverNote();
+        break;
+      case 'rm':
+        oppRematch = true; updateOverNote();
+        break;
+      case 'err':
+        if (netState === 'match') { toast(m.m || 'Помилка'); break; }
+        connTok++; netState = 'none'; closeSocket();
+        toast(m.m || 'Помилка');
+        showScreen(waitBack || 'menu');
+        break;
+    }
+  }
+  function onClose() {
+    if (netState === 'match' && online) {
+      if (state !== 'over') reconnect(0);
+    } else if (netState === 'queue' || netState === 'room' || netState === 'connecting') {
+      netState = 'none';
+      toast('З’єднання втрачено');
+      showScreen(waitBack || 'menu');
+    }
+  }
+  function reconnect(n) {
+    if (netState !== 'match' || !online) return;
+    reconnecting = true;
+    if (n > 6) { reconnecting = false; toast('З’єднання втрачено'); toMenuLocal(); return; }
+    connect(function (ok, m) {
+      if (netState !== 'match') return;
+      if (ok) {
+        helloDone = true;
+        if (!m.resumed) { reconnecting = false; toast('Матч завершено'); toMenuLocal(); }
+        else reconnecting = false;
+      } else setTimeout(function () { reconnect(n + 1); }, 1200);
+    }, 4000);
+  }
+
+  function startOnline(resume) {
+    if (resume && online) { reconnecting = false; return; }
+    online = true; oppName = 'Суперник'; netState = 'match';
+    score[0] = 0; score[1] = 0; lastScorer = 0;
+    buf = []; sx = sy = null;
+    oppLeft = false; oppRematch = false; oppOffline = false; reconnecting = false;
+    resetRound('ready', 0);
+    showScreen(null); showGame(true);
+  }
+
+  // Відправляємо положення своєї бити ~40 разів на секунду
+  setInterval(function () {
+    if (!online || netState !== 'match' || !ws) return;
+    if (state === 'goal' || state === 'over' || state === 'menu') return;
+    if (me.tx !== sx || me.ty !== sy) {
+      sx = me.tx; sy = me.ty;
+      send({ t: 'move', x: Math.round(me.tx * 10) / 10, y: Math.round(me.ty * 10) / 10 });
+    }
+  }, 25);
+
+  function lerp(a, b, k) { return a + (b - a) * k; }
+  function applySnap(now) {
+    if (!buf.length) return;
+    var tt = now - RDELAY, i = 0;
+    while (i + 1 < buf.length && buf[i + 1].t <= tt) i++;
+    if (i > 0) buf.splice(0, i);
+    var A = buf[0].m, B = buf[1] ? buf[1].m : null, k = 0;
+    if (B && A.rs === B.rs && tt > buf[0].t) k = Math.min(1, (tt - buf[0].t) / Math.max(1, buf[1].t - buf[0].t));
+    else B = A;
+    puck.x = lerp(A.p[0], B.p[0], k); puck.y = lerp(A.p[1], B.p[1], k);
+    ai.x = lerp(A.b[0], B.b[0], k); ai.y = lerp(A.b[1], B.b[1], k);
+    score[0] = A.sc[0]; score[1] = A.sc[1]; lastScorer = A.ls;
+    var ns = A.st, ps = state;
+    if (ns !== ps) {
+      if ((ns === 'ready' || ns === 'serve') && ps !== 'ready' && ps !== 'serve') {
+        me.x = F.cx; me.y = F.y1 - 100; me.tx = me.x; me.ty = me.y; me.vx = me.vy = 0; drag = null;
+      }
+      if (ps === 'over') {
+        oppRematch = false;
+        $('btnAgain').disabled = false; $('btnAgain').textContent = 'Зіграти ще';
+        showScreen(null);
+      }
+      state = ns;
+      if (ns === 'over') {
+        oppLeft = A.rsn === 'left';
+        showOverUI(!!A.w);
+      }
+    }
+  }
+
+  function toMenuLocal() {
+    connTok++;
+    closeSocket(); netState = 'none';
+    online = false; reconnecting = false; oppOffline = false;
+    state = 'menu'; drag = null;
+    $('btnAgain').disabled = false; $('btnAgain').textContent = 'Зіграти ще';
+    showGame(false); showScreen('menu');
+  }
+  function toMenu() {
+    if (netState === 'match') send({ t: 'leave' });
+    toMenuLocal();
+  }
+  function askConfirm(text, cb) {
+    if (tg && tg.showConfirm) { try { tg.showConfirm(text, cb); return; } catch (e) {} }
+    cb(window.confirm(text));
+  }
+  function updateOverNote() {
+    var note = '';
+    if (online) {
+      if (oppLeft) note = 'Суперник вийшов';
+      else if (oppRematch) note = 'Суперник хоче зіграти ще';
+    }
+    $('overNote').textContent = note;
+    show($('againItem'), !(online && oppLeft));
+  }
+
+  /* ---------- Запрошення ---------- */
+  function inviteLink(code) {
+    if (TG_APP_LINK) return TG_APP_LINK + (TG_APP_LINK.indexOf('?') >= 0 ? '&' : '?') + 'startapp=' + code;
+    return location.origin + location.pathname + '?room=' + code;
+  }
+  function copyText(str) {
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = str; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); toast('Скопійовано'); } catch (e) { toast('Не вдалося скопіювати'); }
+      document.body.removeChild(ta);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(str).then(function () { toast('Скопійовано'); }, fallback);
+    } else fallback();
+  }
+  function shareRoom() {
+    var code = $('roomCode').textContent, link = inviteLink(code);
+    var text = 'Грай зі мною в NEON AIR HOCKEY! Код кімнати: ' + code;
+    if (tg && tg.openTelegramLink && TG_APP_LINK) {
+      tg.openTelegramLink('https://t.me/share/url?url=' + encodeURIComponent(link) + '&text=' + encodeURIComponent(text));
+    } else if (navigator.share) {
+      navigator.share({ title: 'NEON AIR HOCKEY', text: text, url: link }).catch(function () {});
+    } else copyText(link);
+  }
+
+  /* ---------- Керування ---------- */
+  function toLogical(e) {
+    var r = canvas.getBoundingClientRect();
+    return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
+  }
+  canvas.addEventListener('pointerdown', function (e) {
+    if (state !== 'ready' && state !== 'serve' && state !== 'play') return;
+    var p = toLogical(e);
+    if (Math.hypot(p.x - me.x, p.y - me.y) <= MR * 2.6) {
+      drag = { id: e.pointerId, ox: me.x - p.x, oy: me.y - p.y };
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+    }
+  });
+  canvas.addEventListener('pointermove', function (e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    var p = toLogical(e);
+    me.tx = p.x + drag.ox; me.ty = p.y + drag.oy;
+    e.preventDefault();
+  });
+  function release(e) { if (drag && e.pointerId === drag.id) drag = null; }
+  canvas.addEventListener('pointerup', release);
+  canvas.addEventListener('pointercancel', release);
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  /* ---------- Фізика (проти комп’ютера) ---------- */
+  function moveToward(m, tx, ty, maxSpeed, dt, b) {
+    var dx = tx - m.x, dy = ty - m.y, d = Math.hypot(dx, dy), maxD = maxSpeed * dt;
+    var nx = m.x, ny = m.y;
+    if (d > maxD) { nx += dx / d * maxD; ny += dy / d * maxD; } else { nx = tx; ny = ty; }
+    nx = clamp(nx, b.x0, b.x1); ny = clamp(ny, b.y0, b.y1);
+    m.vx = (nx - m.x) / dt; m.vy = (ny - m.y) / dt;
+    m.x = nx; m.y = ny;
+  }
+
+  function aiThink() {
+    var d = hist.length ? hist[0] : puck;
+    var tx, ty, spd;
+    if (d.y < F.cy + 5) {
+      var dx = F.cx - d.x + (Math.random() - 0.5) * 80, dy = F.y1 - d.y;
+      var L = Math.hypot(dx, dy) || 1; dx /= L; dy /= L;
+      var px = -dy, py = dx;
+      var rx = ai.x - d.x, ry = ai.y - d.y;
+      var along = rx * dx + ry * dy, lat = rx * px + ry * py;
+      var side = lat >= 0 ? 1 : -1, back = PR + MR + 22;
+      if (along > -20) {
+        if (Math.abs(lat) < PR + MR + 24) {
+          var a = Math.max(along, 0), s = PR + MR + 30;
+          tx = d.x + dx * a + px * side * s; ty = d.y + dy * a + py * side * s;
+        } else {
+          tx = d.x - dx * back + px * side * Math.abs(lat); ty = d.y - dy * back + py * side * Math.abs(lat);
+        }
+        spd = 750;
+      } else if (Math.abs(lat) < 26) {
+        tx = d.x + dx * 14; ty = d.y + dy * 14; spd = 850;
+      } else {
+        tx = d.x - dx * back; ty = d.y - dy * back; spd = 750;
+      }
+    } else {
+      var px2 = d.x;
+      if (d.vy < -50) {
+        var t = Math.min(1.2, (d.y - (F.y0 + 80)) / -d.vy);
+        px2 = clamp(d.x + d.vx * t, F.x0, F.x1);
+      }
+      tx = F.cx + (px2 - F.cx) * 0.55 + (Math.random() - 0.5) * 24;
+      ty = F.y0 + 80; spd = 650;
+    }
+    aiTx = clamp(tx, BA.x0, BA.x1); aiTy = clamp(ty, BA.y0, BA.y1); aiSpeed = spd;
+  }
+
+  function moveMallets(dt, withAI) {
+    me.tx = clamp(me.tx, BP.x0, BP.x1); me.ty = clamp(me.ty, BP.y0, BP.y1);
+    moveToward(me, me.tx, me.ty, PLAYER_SPEED, dt, BP);
+    if (withAI) {
+      aiTimer -= dt;
+      if (aiTimer <= 0) { aiThink(); aiTimer = 0.09 + Math.random() * 0.06; }
+      moveToward(ai, aiTx, aiTy, aiSpeed, dt, BA);
+    } else { ai.vx = ai.vy = 0; }
+  }
+
+  function collideMallet(m, b, push) {
+    var dx = puck.x - m.x, dy = puck.y - m.y, min = PR + MR, d2 = dx * dx + dy * dy;
+    if (d2 >= min * min) return;
+    var d = Math.sqrt(d2), nx, ny;
+    if (d < 0.001) { nx = 0; ny = (m === me) ? -1 : 1; d = 0; } else { nx = dx / d; ny = dy / d; }
+    if (!push) {
+      puck.x = m.x + nx * min; puck.y = m.y + ny * min;
+      var vn = (puck.vx - m.vx) * nx + (puck.vy - m.vy) * ny;
+      if (vn < 0) {
+        puck.vx -= (1 + REST_MALLET) * vn * nx;
+        puck.vy -= (1 + REST_MALLET) * vn * ny;
+      }
+    } else {
+      var over = min - d;
+      m.x = clamp(m.x - nx * over, b.x0, b.x1);
+      m.y = clamp(m.y - ny * over, b.y0, b.y1);
+    }
+  }
+
+  function hitPoint(px, py) {
+    var dx = puck.x - px, dy = puck.y - py, d = Math.hypot(dx, dy);
+    if (d < PR && d > 0.0001) {
+      var nx = dx / d, ny = dy / d;
+      puck.x = px + nx * PR; puck.y = py + ny * PR;
+      var vn = puck.vx * nx + puck.vy * ny;
+      if (vn < 0) { puck.vx -= (1 + REST_WALL) * vn * nx; puck.vy -= (1 + REST_WALL) * vn * ny; }
+    }
+  }
+
+  function walls() {
+    if (puck.x < F.x0 + PR) { puck.x = F.x0 + PR; puck.vx = Math.abs(puck.vx) * REST_WALL; }
+    if (puck.x > F.x1 - PR) { puck.x = F.x1 - PR; puck.vx = -Math.abs(puck.vx) * REST_WALL; }
+    hitPoint(F.cx - HW, F.y0); hitPoint(F.cx + HW, F.y0);
+    hitPoint(F.cx - HW, F.y1); hitPoint(F.cx + HW, F.y1);
+    var inSlot = Math.abs(puck.x - F.cx) < HW;
+    var lo = F.cx - HW + PR, hi = F.cx + HW - PR;
+    if (!inSlot) {
+      if (puck.y < F.y0 + PR) { puck.y = F.y0 + PR; puck.vy = Math.abs(puck.vy) * REST_WALL; }
+      if (puck.y > F.y1 - PR) { puck.y = F.y1 - PR; puck.vy = -Math.abs(puck.vy) * REST_WALL; }
+    } else if (puck.y < F.y0 || puck.y > F.y1) {
+      if (puck.x < lo) { puck.x = lo; puck.vx = Math.abs(puck.vx) * REST_WALL; }
+      if (puck.x > hi) { puck.x = hi; puck.vx = -Math.abs(puck.vx) * REST_WALL; }
+    }
+  }
+
+  function movePuck(dt) {
+    puck.x += puck.vx * dt; puck.y += puck.vy * dt;
+    var damp = Math.exp(-0.25 * dt);
+    puck.vx *= damp; puck.vy *= damp;
+    collideMallet(me, BP, false); collideMallet(ai, BA, false);
+    walls();
+    collideMallet(me, BP, true); collideMallet(ai, BA, true);
+    var sp = Math.hypot(puck.vx, puck.vy);
+    if (sp > MAX_PUCK) { puck.vx *= MAX_PUCK / sp; puck.vy *= MAX_PUCK / sp; }
+    hist.push({ x: puck.x, y: puck.y, vx: puck.vx, vy: puck.vy });
+    if (hist.length > 38) hist.shift();
+    if (puck.y < F.y0 - PR) scoreGoal(0);
+    else if (puck.y > F.y1 + PR) scoreGoal(1);
+  }
+
+  function step(dt) {
+    if (online) {
+      // онлайн: фізику веде сервер, локально рухаємо лише свою биту
+      if (state === 'ready' || state === 'serve' || state === 'play') moveMallets(dt, false);
+      return;
+    }
+    if (state === 'ready' || state === 'serve') {
+      moveMallets(dt, false);
+      timer -= dt;
+      if (timer <= 0) launch();
+    } else if (state === 'goal') {
+      timer -= dt;
+      if (timer <= 0) {
+        if (score[0] >= WIN || score[1] >= WIN) finish();
+        else resetRound('serve', 0.9);
+      }
+    } else if (state === 'play') {
+      moveMallets(dt, true);
+      movePuck(dt);
+    }
+  }
+
+  /* ---------- Малювання ---------- */
+  function drawMallet(m, color, light) {
+    ctx.save();
+    ctx.shadowColor = color; ctx.shadowBlur = 22;
+    var g = ctx.createRadialGradient(m.x - 8, m.y - 8, 4, m.x, m.y, MR);
+    g.addColorStop(0, light); g.addColorStop(0.55, color); g.addColorStop(1, '#0a0a14');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(m.x, m.y, MR, 0, Math.PI * 2); ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = light;
+    ctx.beginPath(); ctx.arc(m.x, m.y, MR - 1.5, 0, Math.PI * 2); ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(255,255,255,.28)';
+    ctx.beginPath(); ctx.arc(m.x, m.y, MR * 0.38, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  function drawPuck() {
+    ctx.save();
+    ctx.shadowColor = '#ffe27a'; ctx.shadowBlur = 20;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(puck.x, puck.y, PR, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.lineWidth = 3; ctx.strokeStyle = '#ffc400';
+    ctx.beginPath(); ctx.arc(puck.x, puck.y, PR - 4, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+  function banner(text, sub, color) {
+    ctx.save();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '900 54px system-ui,-apple-system,sans-serif';
+    ctx.shadowColor = color; ctx.shadowBlur = 24; ctx.fillStyle = '#fff';
+    ctx.fillText(text, F.cx, F.cy - 110);
+    if (sub) {
+      ctx.font = '600 17px system-ui,-apple-system,sans-serif';
+      ctx.shadowBlur = 8; ctx.fillStyle = '#dfe9ff';
+      ctx.fillText(sub, F.cx, F.cy - 70);
+    }
+    ctx.restore();
+  }
+  function render() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(bg, 0, 0, canvas.width, canvas.height);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+
+    ctx.save();
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.font = '900 60px system-ui,-apple-system,sans-serif';
+    ctx.globalAlpha = 0.6;
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = RED; ctx.shadowColor = RED; ctx.fillText(String(score[1]), F.x0 + 22, F.cy - 40);
+    ctx.fillStyle = BLUE; ctx.shadowColor = BLUE; ctx.fillText(String(score[0]), F.x0 + 22, F.cy + 40);
+    ctx.restore();
+
+    if (state !== 'goal') drawPuck();
+    drawMallet(ai, RED, '#ff8fa6');
+    drawMallet(me, BLUE, '#9cc9ff');
+
+    if (reconnecting) banner('З’ЄДНАННЯ…', 'Відновлюємо зв’язок із сервером', BLUE);
+    else if (oppOffline && state !== 'over') banner('ПАУЗА', 'Суперник втратив з’єднання. Чекаємо…', RED);
+    else if (state === 'ready') banner('ГОТОВІ?', 'Тягни синю биту пальцем або мишею', BLUE);
+    else if (state === 'goal') banner('ГОЛ!', lastScorer === 0 ? 'Ти забив!' : oppName + ' забив', lastScorer === 0 ? BLUE : RED);
+  }
+
+  /* ---------- Цикл ---------- */
+  var last = performance.now(), acc = 0;
+  function frame() {
+    requestAnimationFrame(frame);
+    var now = performance.now();
+    var dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (state === 'menu') return;
+    if (online) applySnap(now);
+    if (state !== 'over') {
+      acc += dt;
+      while (acc >= STEP) { step(STEP); acc -= STEP; }
+    } else acc = 0;
+    render();
+  }
+
+  /* ---------- Кнопки ---------- */
+  $('btnFriend').disabled = !serverUrl();
+  $('btnOnline').disabled = !serverUrl();
+  show($('onlineNote'), !serverUrl());
+  $('btnAI').addEventListener('click', startMatch);
+  $('btnOnline').addEventListener('click', function () { goOnline('Шукаємо суперника…', { t: 'queue' }, 'menu'); });
+  $('btnFriend').addEventListener('click', function () { showScreen('friend'); });
+  $('btnFriendBack').addEventListener('click', function () { showScreen('menu'); });
+  $('btnCreate').addEventListener('click', function () { goOnline('Створюємо кімнату…', { t: 'create' }, 'friend'); });
+  $('btnJoin').addEventListener('click', function () {
+    var code = $('codeInput').value.trim().toUpperCase();
+    if (!/^[A-Z0-9]{5}$/.test(code)) { toast('Введи код із 5 символів'); return; }
+    goOnline('Підключаємось до кімнати…', { t: 'join', code: code }, 'friend');
+  });
+  $('btnWaitCancel').addEventListener('click', cancelWait);
+  $('btnShare').addEventListener('click', shareRoom);
+  $('btnCopy').addEventListener('click', function () { copyText($('roomCode').textContent); });
+  $('btnAgain').addEventListener('click', function () {
+    if (!online) { startMatch(); return; }
+    if (!send({ t: 'rematch' })) { toast('З’єднання втрачено'); toMenuLocal(); return; }
+    $('btnAgain').disabled = true; $('btnAgain').textContent = 'Очікуємо суперника…';
+  });
+  $('btnToMenu').addEventListener('click', toMenu);
+  btnMenu.addEventListener('click', function () {
+    if (online && state !== 'over') {
+      askConfirm('Вийти з матчу? Тобі зарахують поразку.', function (ok) { if (ok) toMenu(); });
+    } else toMenu();
+  });
+  $('codeInput').addEventListener('input', function (e) {
+    e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  });
+
+  resize();
+  requestAnimationFrame(frame);
+
+  /* ---------- Вхід за запрошенням ---------- */
+  var invite = '';
+  try {
+    invite = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || new URLSearchParams(location.search).get('room') || '';
+  } catch (e) {}
+  invite = String(invite).toUpperCase();
+  if (serverUrl() && /^[A-Z0-9]{5}$/.test(invite)) {
+    setTimeout(function () { goOnline('Підключаємось до кімнати…', { t: 'join', code: invite }, 'menu'); }, 50);
+  }
+})();
+</script>
+</body>
+</html>
